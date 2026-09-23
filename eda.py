@@ -10,16 +10,20 @@ def run_eda():
     if hf_token:
         login(token=hf_token)
 
-    print("Step 1: Downloading dataset files (this takes a minute on Kaggle's fast network)...")
+    print("Step 1: Checking dataset files (cached downloads are instant)...")
     img_zip_path = hf_hub_download(repo_id="xiang709/VRSBench", filename="Images_train.zip", repo_type="dataset")
     ann_json_path = hf_hub_download(repo_id="xiang709/VRSBench", filename="VRSBench_train.json", repo_type="dataset")
     
-    print("Step 2: Extracting images to local disk...")
     extract_dir = "/kaggle/working/data"
-    os.makedirs(extract_dir, exist_ok=True)
+    train_img_dir = os.path.join(extract_dir, "Images_train")
     
-    with zipfile.ZipFile(img_zip_path, 'r') as zip_ref:
-        zip_ref.extractall(extract_dir)
+    if not os.path.exists(train_img_dir):
+        print("Step 2: Extracting images to local disk (this only runs once)...")
+        os.makedirs(extract_dir, exist_ok=True)
+        with zipfile.ZipFile(img_zip_path, 'r') as zip_ref:
+            zip_ref.extractall(extract_dir)
+    else:
+        print("Step 2: Images already extracted. Skipping unzip.")
         
     print("Step 3: Loading annotations...")
     with open(ann_json_path, 'r') as f:
@@ -33,16 +37,15 @@ def run_eda():
     
     print(f"\nStep 4: Processing image {img_filename}...")
     
-    # Handle the extracted folder structure
-    img_path = os.path.join(extract_dir, "Images_train", img_filename)
+    img_path = os.path.join(train_img_dir, img_filename)
     if not os.path.exists(img_path):
         img_path = os.path.join(extract_dir, img_filename)
          
     image = Image.open(img_path)
     print(f"Image Size: {image.size}")
     
-    print("\nCaption:")
-    print(sample['caption'])
+    print("\n--- Raw Annotation JSON ---")
+    print(json.dumps(sample, indent=2))
     
     plt.imshow(image)
     plt.title("VRSBench Sample")
