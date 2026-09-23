@@ -5,7 +5,9 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset, DataLoader
 from transformers import ViTImageProcessor, AutoTokenizer
-from huggingface_hub import hf_hub_download
+
+from setup_data import ensure_data_ready
+
 
 class VRSBenchDataset(Dataset):
     def __init__(
@@ -24,7 +26,6 @@ class VRSBenchDataset(Dataset):
         self.tokenizer = tokenizer
         self.max_length = max_length
 
-        # Load and filter for captioning entries only
         with open(json_path, "r") as f:
             all_annotations = json.load(f)
 
@@ -36,7 +37,6 @@ class VRSBenchDataset(Dataset):
                     "caption": ann["conversations"][1]["value"],
                 })
 
-        # Deterministic train/val split
         random.Random(seed).shuffle(samples)
         cutoff = int(len(samples) * (1 - val_ratio))
         self.samples = samples[:cutoff] if split == "train" else samples[cutoff:]
@@ -47,19 +47,16 @@ class VRSBenchDataset(Dataset):
     def __getitem__(self, idx):
         sample = self.samples[idx]
 
-        # Resolve image path with fallback
         img_path = os.path.join(self.img_dir, sample["image"])
         if not os.path.exists(img_path):
             img_path = os.path.join(os.path.dirname(self.img_dir), sample["image"])
 
         image = Image.open(img_path).convert("RGB")
 
-        # Image processing
         pixel_values = self.feature_extractor(
             images=image, return_tensors="pt"
         )["pixel_values"].squeeze(0)
 
-        # Text tokenization
         encoding = self.tokenizer(
             sample["caption"],
             padding="max_length",
@@ -68,11 +65,8 @@ class VRSBenchDataset(Dataset):
             return_tensors="pt",
         )
 
-        labels = encoding["input_ids"].squeeze(0)
+        labels = encoding["input_ids"].squeeze(0).clone()
         attention_mask = encoding["attention_mask"].squeeze(0)
-
-        # Mask padded positions so they're excluded from the loss
-        labels = labels.clone()
         labels[labels == self.tokenizer.pad_token_id] = -100
 
         return {
@@ -80,6 +74,7 @@ class VRSBenchDataset(Dataset):
             "labels": labels,
             "decoder_attention_mask": attention_mask,
         }
+
 
 if __name__ == "__main__":
     print("Initializing processor, tokenizer, and dataset...")
@@ -89,14 +84,10 @@ if __name__ == "__main__":
     feature_extractor = ViTImageProcessor.from_pretrained(CHECKPOINT)
     tokenizer = AutoTokenizer.from_pretrained(CHECKPOINT)
 
-    # GPT-2 has no pad token by default
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    print("Locating annotations in cache...")
-    # Dynamically fetch the JSON path
-    json_path = hf_hub_download(repo_id="xiang709/VRSBench", filename="VRSBench_train.json", repo_type="dataset")
-    img_dir = "/kaggle/working/data/Images_train"
+    json_path, img_dir = ensure_data_ready()
 
     train_dataset = VRSBenchDataset(
         json_path, img_dir, feature_extractor, tokenizer, split="train"
@@ -114,7 +105,6 @@ if __name__ == "__main__":
     print(f"labels: {sample_batch['labels'].shape}")
     print(f"decoder_attention_mask: {sample_batch['decoder_attention_mask'].shape}")
 
-    # Quick DataLoader sanity check
     loader = DataLoader(train_dataset, batch_size=4, shuffle=True)
     batch = next(iter(loader))
     print("\n--- Batch Shapes ---")
