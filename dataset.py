@@ -5,7 +5,7 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset, DataLoader
 from transformers import ViTImageProcessor, AutoTokenizer
-
+from huggingface_hub import hf_hub_download
 
 class VRSBenchDataset(Dataset):
     def __init__(
@@ -81,7 +81,6 @@ class VRSBenchDataset(Dataset):
             "decoder_attention_mask": attention_mask,
         }
 
-
 if __name__ == "__main__":
     print("Initializing processor, tokenizer, and dataset...")
 
@@ -94,7 +93,9 @@ if __name__ == "__main__":
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    json_path = "/kaggle/working/data/VRSBench_train.json"
+    print("Locating annotations in cache...")
+    # Dynamically fetch the JSON path
+    json_path = hf_hub_download(repo_id="xiang709/VRSBench", filename="VRSBench_train.json", repo_type="dataset")
     img_dir = "/kaggle/working/data/Images_train"
 
     train_dataset = VRSBenchDataset(
