@@ -1,15 +1,24 @@
 from datasets import load_dataset
+from huggingface_hub import login
 import matplotlib.pyplot as plt
+import os
 
 def run_eda():
-    # Stream the dataset directly from Hugging Face
-    print("Loading VRSBench stream...")
-    dataset = load_dataset("xiang709/VRSBench", name="VRSBench", split="train", streaming=True)
+    # Log in using the token from the environment
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token:
+        login(token=hf_token)
+        print("Successfully logged into Hugging Face.")
+
+    print("Step 1: Connecting to Hugging Face...")
+    # Note: Removed name="VRSBench" to fix the BuilderConfig error
+    dataset = load_dataset("xiang709/VRSBench", split="train", streaming=True)
     
-    # Fetch the first sample
+    print("Step 2: Fetching the first image from the stream (Downloading...)")
     sample = next(iter(dataset))
-    image = sample['image']
     
+    print("Step 3: Processing image...")
+    image = sample['image']
     print(f"Image Size: {image.size}")
     
     print("\nCaption:")
