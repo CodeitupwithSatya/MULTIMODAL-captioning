@@ -25,14 +25,25 @@ def run_eda():
     else:
         print("Step 2: Images already extracted. Skipping unzip.")
         
-    print("Step 3: Loading annotations...")
+    print("Step 3: Loading and filtering annotations...")
     with open(ann_json_path, 'r') as f:
-        annotations = json.load(f)
+        all_annotations = json.load(f)
         
-    print(f"Total training samples: {len(annotations)}")
+    # Filter for image captioning tasks only
+    caption_data = []
+    for ann in all_annotations:
+        human_prompt = ann["conversations"][0]["value"]
+        if "[caption]" in human_prompt:
+            caption_data.append({
+                "image": ann["image"],
+                "caption": ann["conversations"][1]["value"]
+            })
+            
+    print(f"Total original samples (mixed tasks): {len(all_annotations)}")
+    print(f"Total isolated captioning samples: {len(caption_data)}")
     
-    # Fetch the first sample
-    sample = annotations[0]
+    # Fetch the first caption sample
+    sample = caption_data[0]
     img_filename = sample['image']
     
     print(f"\nStep 4: Processing image {img_filename}...")
@@ -44,8 +55,8 @@ def run_eda():
     image = Image.open(img_path)
     print(f"Image Size: {image.size}")
     
-    print("\n--- Raw Annotation JSON ---")
-    print(json.dumps(sample, indent=2))
+    print("\nExtracted Target Caption:")
+    print(sample['caption'])
     
     plt.imshow(image)
     plt.title("VRSBench Sample")
