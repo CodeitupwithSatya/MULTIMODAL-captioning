@@ -39,14 +39,14 @@ def build_datasets(feature_extractor, tokenizer, subset_size=None):
     json_path, img_dir = ensure_data_ready()
 
     train_dataset = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="train")
-    if args.subset > 0:
-    # Set a seed so you get the exact same random 5k images if the notebook restarts
-        random.seed(42) 
-        random.shuffle(train_dataset.samples)
-        train_dataset.samples = train_dataset.samples[:args.subset]
     val_dataset = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="val")
 
-    if subset_size:
+    # Fixed: Use subset_size instead of out-of-scope args.subset
+    if subset_size and subset_size > 0:
+        # Set a seed so you get the exact same random subset if the notebook restarts
+        random.seed(42) 
+        random.shuffle(train_dataset.samples)
+        
         train_dataset.samples = train_dataset.samples[:subset_size]
         val_dataset.samples = val_dataset.samples[: max(1, subset_size // 10)]
 
@@ -105,20 +105,21 @@ def main():
 
     run_output_dir = os.path.join(args.output_dir, args.run_name)
 
-    training_args =Seq2SeqTrainingArguments(
-    output_dir=run_output_dir,
-    per_device_train_batch_size=args.batch_size,
-    per_device_eval_batch_size=args.batch_size,
-    num_train_epochs=args.epoch  s,
-    learning_rate=args.lr,
-    gradient_accumulation_steps=args.grad_accum,
-    fp16=args.fp16,
-    eval_strategy="epoch",
-    save_strategy="epoch",
-    logging_steps=args.logging_steps,
-    report_to="none",
-    save_total_limit=1,
-)
+    training_args = Seq2SeqTrainingArguments(
+        output_dir=run_output_dir,
+        per_device_train_batch_size=args.batch_size,
+        per_device_eval_batch_size=args.batch_size,
+        num_train_epochs=args.epochs, # Fixed typo here
+        learning_rate=args.lr,
+        gradient_accumulation_steps=args.grad_accum,
+        fp16=args.fp16,
+        eval_strategy="epoch",
+        save_strategy="epoch",
+        logging_steps=args.logging_steps,
+        report_to="none",
+        save_total_limit=1,
+    )
+    
     trainer = Seq2SeqTrainer(
         model=model,
         args=training_args,
@@ -143,15 +144,13 @@ def main():
 
     log_run(args.log_path, args.run_name, elapsed, peak_memory_gb, train_result, args)
 
-    # Save final model + tokenizer for later inference/eval
     # Save final model + tokenizer + feature extractor for later inference/eval
     final_dir = os.path.join(run_output_dir, "final")
     trainer.save_model(final_dir)
     tokenizer.save_pretrained(final_dir)
-    feature_extractor.save_pretrained(final_dir)  # <-- Add this line
+    feature_extractor.save_pretrained(final_dir)
     print(f"Model, tokenizer, and feature extractor saved to {final_dir}")
     
-
 
 if __name__ == "__main__":
     main()
