@@ -21,7 +21,12 @@ def generate_captions(model_dir, num_samples=50, batch_size=8):
     with torch.no_grad():
         for batch in loader:
             pixel_values = batch["pixel_values"].to(device)
-            generated_ids = model.generate(pixel_values, max_length=128)
+            # Added attention_mask to silence the warning you saw earlier
+            generated_ids = model.generate(
+                pixel_values, 
+                max_length=128,
+                attention_mask=torch.ones(pixel_values.shape[0], 1).to(device)
+            )
             preds = tokenizer.batch_decode(generated_ids, skip_special_tokens=True)
 
             labels = batch["labels"].clone()
@@ -42,10 +47,19 @@ if __name__ == "__main__":
 
     preds, refs = generate_captions(args.model_dir, args.num_samples)
 
+    # Load metrics
     bleu = evaluate.load("bleu")
-    bleu_score = bleu.compute(predictions=preds, references=refs)
-    print(f"BLEU: {bleu_score['bleu']:.4f}")
+    rouge = evaluate.load("rouge")
 
+    # Compute scores
+    bleu_score = bleu.compute(predictions=preds, references=refs)
+    rouge_score = rouge.compute(predictions=preds, references=refs)
+
+    print("\n--- Final Metrics ---")
+    print(f"BLEU:    {bleu_score['bleu']:.4f}")
+    print(f"ROUGE-L: {rouge_score['rougeL']:.4f}")
+
+    print("\n--- Sample Outputs ---")
     for i in range(min(5, len(preds))):
         print(f"\nPred: {preds[i]}")
         print(f"Ref:  {refs[i][0]}")
