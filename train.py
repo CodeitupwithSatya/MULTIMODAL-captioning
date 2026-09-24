@@ -1,4 +1,5 @@
 import argparse
+from html import parser
 import json
 import os
 import time
@@ -89,6 +90,8 @@ def main():
     parser.add_argument("--output_dir", type=str, default="/kaggle/working/checkpoints")
     parser.add_argument("--log_path", type=str, default="/kaggle/working/repo/experiments_log.jsonl")
     parser.add_argument("--logging_steps", type=int, default=50)
+    parser.add_argument("--warmup_steps", type=int, default=0)
+    parser.add_argument("--lr_scheduler_type", type=str, default="linear")
     args = parser.parse_args()
 
     print(f"Starting run: {args.run_name}")
@@ -106,18 +109,20 @@ def main():
     run_output_dir = os.path.join(args.output_dir, args.run_name)
 
     training_args = Seq2SeqTrainingArguments(
-        output_dir=run_output_dir,
-        per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.batch_size,
-        num_train_epochs=args.epochs, # Fixed typo here
-        learning_rate=args.lr,
-        gradient_accumulation_steps=args.grad_accum,
-        fp16=args.fp16,
-        eval_strategy="epoch",
-        save_strategy="epoch",
-        logging_steps=args.logging_steps,
-        report_to="none",
-        save_total_limit=1,
+    output_dir=run_output_dir,
+    per_device_train_batch_size=args.batch_size,
+    per_device_eval_batch_size=args.batch_size,
+    num_train_epochs=args.epochs,
+    learning_rate=args.lr,
+    gradient_accumulation_steps=args.grad_accum,
+    fp16=args.fp16,
+    warmup_steps=args.warmup_steps,
+    lr_scheduler_type=args.lr_scheduler_type,
+    eval_strategy="epoch",
+    save_strategy="epoch",
+    logging_steps=args.logging_steps,
+    report_to="none",
+    save_total_limit=1,
     )
     
     trainer = Seq2SeqTrainer(
