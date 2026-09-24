@@ -82,6 +82,7 @@ def main():
                          help="Use a small subset for smoke-testing before a full run")
     parser.add_argument("--output_dir", type=str, default="/kaggle/working/checkpoints")
     parser.add_argument("--log_path", type=str, default="/kaggle/working/repo/experiments_log.jsonl")
+    parser.add_argument("--logging_steps", type=int, default=50)
     args = parser.parse_args()
 
     print(f"Starting run: {args.run_name}")
@@ -98,21 +99,20 @@ def main():
 
     run_output_dir = os.path.join(args.output_dir, args.run_name)
 
-    training_args = Seq2SeqTrainingArguments(
-        output_dir=run_output_dir,
-        per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.batch_size,
-        num_train_epochs=args.epochs,
-        learning_rate=args.lr,
-        gradient_accumulation_steps=args.grad_accum,
-        fp16=args.fp16,
-        eval_strategy="epoch",
-        save_strategy="epoch",
-        logging_steps=50,
-        report_to="none",
-        save_total_limit=1,  # avoid filling Kaggle disk with checkpoints across runs
-    )
-
+    training_args =Seq2SeqTrainingArguments(
+    output_dir=run_output_dir,
+    per_device_train_batch_size=args.batch_size,
+    per_device_eval_batch_size=args.batch_size,
+    num_train_epochs=args.epochs,
+    learning_rate=args.lr,
+    gradient_accumulation_steps=args.grad_accum,
+    fp16=args.fp16,
+    eval_strategy="epoch",
+    save_strategy="epoch",
+    logging_steps=args.logging_steps,
+    report_to="none",
+    save_total_limit=1,
+)
     trainer = Seq2SeqTrainer(
         model=model,
         args=training_args,
