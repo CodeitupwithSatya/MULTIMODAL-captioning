@@ -22,11 +22,7 @@ def generate_captions(model_dir, num_samples=50, batch_size=8):
         for batch in loader:
             pixel_values = batch["pixel_values"].to(device)
             # Added attention_mask to silence the warning you saw earlier
-            generated_ids = model.generate(
-                pixel_values, 
-                max_length=128,
-                attention_mask=torch.ones(pixel_values.shape[0], 1).to(device)
-            )
+            generated_ids =model.generate(pixel_values, max_length=128)
             preds = tokenizer.batch_decode(generated_ids, skip_special_tokens=True)
 
             labels = batch["labels"].clone()
