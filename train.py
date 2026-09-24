@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import time
+import random
 
 import torch
 from torch.utils.data import DataLoader
@@ -38,6 +39,11 @@ def build_datasets(feature_extractor, tokenizer, subset_size=None):
     json_path, img_dir = ensure_data_ready()
 
     train_dataset = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="train")
+    if args.subset > 0:
+    # Set a seed so you get the exact same random 5k images if the notebook restarts
+        random.seed(42) 
+        random.shuffle(train_dataset.samples)
+        train_dataset.samples = train_dataset.samples[:args.subset]
     val_dataset = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="val")
 
     if subset_size:
@@ -103,7 +109,7 @@ def main():
     output_dir=run_output_dir,
     per_device_train_batch_size=args.batch_size,
     per_device_eval_batch_size=args.batch_size,
-    num_train_epochs=args.epochs,
+    num_train_epochs=args.epoch  s,
     learning_rate=args.lr,
     gradient_accumulation_steps=args.grad_accum,
     fp16=args.fp16,
