@@ -9,16 +9,21 @@ import torch
 from peft import LoraConfig, get_peft_model
 from transformers import (
     VisionEncoderDecoderModel,
-    VisionEncoderDecoderConfig,
+    VisionEncoderDecoderConfig, 
     ViTImageProcessor,
     AutoTokenizer,
     Seq2SeqTrainer,
     Seq2SeqTrainingArguments,
     default_data_collator,
 )
-from dataset import VRSBenchDataset
-from setup_data import ensure_data_ready
-VisionEncoderDecoderConfig.vocab_size = property(lambda self: self.decoder.vocab_size)
+
+# --- PEFT CRASH FIX (Supports both get and set) ---
+# Redirects PEFT's vocab_size check to the decoder so saving doesn't crash
+VisionEncoderDecoderConfig.vocab_size = property(
+    fget=lambda self: getattr(self.decoder, "vocab_size", None),
+    fset=lambda self, val: setattr(self.decoder, "vocab_size", val),
+)
+# --------------------------------------------------
 
 CHECKPOINT = "nlpconnect/vit-gpt2-image-captioning"
 
@@ -34,6 +39,9 @@ def main():
     parser.add_argument("--run_name", default="vit_gpt2_5k_lora")
     args = parser.parse_args()
 
+    from dataset import VRSBenchDataset
+    from setup_data import ensure_data_ready
+
     json_path, img_dir = ensure_data_ready()
     feature_extractor = ViTImageProcessor.from_pretrained(CHECKPOINT)
     tokenizer = AutoTokenizer.from_pretrained(CHECKPOINT)
@@ -43,7 +51,8 @@ def main():
     base_model = VisionEncoderDecoderModel.from_pretrained(CHECKPOINT)
     base_model.config.decoder_start_token_id = tokenizer.bos_token_id
     base_model.config.pad_token_id = tokenizer.pad_token_id
-    base_model.config.vocab_size = base_model.config.decoder.vocab_size
+    
+    # The redundant vocab_size explicit assignment was removed here to prevent AttributeError
 
     lora_config = LoraConfig(
         r=args.lora_r,
@@ -52,6 +61,7 @@ def main():
         lora_dropout=0.1,
         bias="none",
     )
+    
     model = get_peft_model(base_model, lora_config)
     print("\n--- LoRA Trainable Parameters ---")
     model.print_trainable_parameters()
@@ -76,7 +86,7 @@ def main():
         eval_strategy="epoch",
         save_strategy="epoch",
         save_total_limit=1,
-        learning_rate=2e-4,  # LoRA requires a slightly higher LR than full fine-tuning
+        learning_rate=2e-4, 
         report_to="none",
     )
 
@@ -87,6 +97,7 @@ def main():
         eval_dataset=val_ds,
         data_collator=default_data_collator,
     )
+    
     trainer.train()
 
     # Merge LoRA adapter into base weights so evaluate_captions.py can load it directly
