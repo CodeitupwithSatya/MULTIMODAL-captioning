@@ -16,3 +16,6 @@ pycocotools
 tensorboard
 wandb
 evaluate
+pycocoevalcap
+bert-score
+nltk
