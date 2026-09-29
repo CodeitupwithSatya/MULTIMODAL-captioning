@@ -4,13 +4,21 @@ Experiment: Parameter-Efficient Fine-Tuning with LoRA on GPT-2 Decoder
 """
 
 import argparse
+import os
+import torch
 from peft import LoraConfig, get_peft_model
 from transformers import (
-    VisionEncoderDecoderModel, ViTImageProcessor, AutoTokenizer,
-    Seq2SeqTrainer, Seq2SeqTrainingArguments,
+    VisionEncoderDecoderModel,
+    VisionEncoderDecoderConfig,
+    ViTImageProcessor,
+    AutoTokenizer,
+    Seq2SeqTrainer,
+    Seq2SeqTrainingArguments,
+    default_data_collator,
 )
 from dataset import VRSBenchDataset
 from setup_data import ensure_data_ready
+VisionEncoderDecoderConfig.vocab_size = property(lambda self: self.decoder.vocab_size)
 
 CHECKPOINT = "nlpconnect/vit-gpt2-image-captioning"
 
@@ -38,10 +46,14 @@ def main():
     base_model.config.vocab_size = base_model.config.decoder.vocab_size
 
     lora_config = LoraConfig(
-        r=args.lora_r, lora_alpha=args.lora_alpha,
-        target_modules=["c_attn"], lora_dropout=0.1, bias="none",
+        r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        target_modules=["c_attn"],
+        lora_dropout=0.1,
+        bias="none",
     )
     model = get_peft_model(base_model, lora_config)
+    print("\n--- LoRA Trainable Parameters ---")
     model.print_trainable_parameters()
 
     train_ds = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="train")
@@ -64,20 +76,29 @@ def main():
         eval_strategy="epoch",
         save_strategy="epoch",
         save_total_limit=1,
-        learning_rate=2e-4,  # LoRA typically wants a higher LR than full fine-tuning
+        learning_rate=2e-4,  # LoRA requires a slightly higher LR than full fine-tuning
         report_to="none",
     )
 
     trainer = Seq2SeqTrainer(
-        model=model, args=training_args,
-        train_dataset=train_ds, eval_dataset=val_ds,
+        model=model,
+        args=training_args,
+        train_dataset=train_ds,
+        eval_dataset=val_ds,
+        data_collator=default_data_collator,
     )
     trainer.train()
 
+    # Merge LoRA adapter into base weights so evaluate_captions.py can load it directly
     final_dir = f"{out_dir}/final"
-    model.save_pretrained(final_dir)
+    os.makedirs(final_dir, exist_ok=True)
+    print("\nMerging LoRA adapter weights into base architecture...")
+    merged_model = model.merge_and_unload()
+
+    merged_model.save_pretrained(final_dir)
     tokenizer.save_pretrained(final_dir)
     feature_extractor.save_pretrained(final_dir)
+    print(f"Standalone merged model saved to: {final_dir}")
 
 
 if __name__ == "__main__":
