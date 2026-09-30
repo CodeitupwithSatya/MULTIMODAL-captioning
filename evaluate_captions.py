@@ -1,51 +1,29 @@
 # evaluate_captions.py
-# This script loads a trained captioning model, generates captions on the
-# validation set, and computes ALL the standard captioning metrics used in
-# the VRSBench paper itself: BLEU-1/2/3/4, METEOR, ROUGE-L, CIDEr.
-# We also add BERTScore, a newer metric that compares MEANING using
-# embeddings instead of exact word overlap - useful because BLEU/ROUGE can
-# be harsh on captions that are worded differently but mean the same thing.
-#
-# IMPORTANT: generation (running the model on every image) is the SLOW part.
-# So every time we generate, we also SAVE the predictions/references to a
-# JSON cache file. If you later want to recompute or fix just ONE metric
-# (like we need to for CIDEr), you can load that cache instead of
-# re-running the model from scratch.
-
 import argparse
 import json
 import os
-import re
-
+import math
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
-from transformers import VisionEncoderDecoderModel, ViTImageProcessor, AutoTokenizer
+from transformers import VisionEncoderDecoderModel, AutoImageProcessor, AutoTokenizer, AutoModel
 import evaluate
+from nltk import ngrams
+from tqdm import tqdm
 
 from dataset import VRSBenchDataset
 from setup_data import ensure_data_ready
 
-
 # -----------------------------------------------------------------
-# Step 1: generate captions with the trained model
+# Step 1: Generate Captions
 # -----------------------------------------------------------------
-
 def generate_captions(model_dir, num_samples=None, batch_size=8, num_beams=4, max_length=180):
-    """
-    Loads our fine-tuned model and runs it on the validation set to produce
-    predicted captions. Returns two lists:
-      predictions -> what the model generated
-      references  -> the real ground-truth caption for each image
-
-    max_length was bumped from 128 to 180 - several of our earlier
-    predictions looked like they were getting cut off mid-sentence, which
-    can silently hurt BLEU/ROUGE since a truncated prediction rarely
-    matches how the reference caption actually ends.
-    """
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = VisionEncoderDecoderModel.from_pretrained(model_dir).to(device)
     tokenizer = AutoTokenizer.from_pretrained(model_dir)
-    feature_extractor = ViTImageProcessor.from_pretrained(model_dir)
+    
+    # AutoImageProcessor adapts automatically to ViT or CLIP vision encoders
+    feature_extractor = AutoImageProcessor.from_pretrained(model_dir)
 
     json_path, img_dir = ensure_data_ready()
     val_dataset = VRSBenchDataset(json_path, img_dir, feature_extractor, tokenizer, split="val")
@@ -58,7 +36,7 @@ def generate_captions(model_dir, num_samples=None, batch_size=8, num_beams=4, ma
     predictions, references = [], []
     model.eval()
     with torch.no_grad():
-        for batch in loader:
+        for batch in tqdm(loader, desc="Generating Captions"):
             pixel_values = batch["pixel_values"].to(device)
 
             generated_ids = model.generate(
@@ -70,23 +48,16 @@ def generate_captions(model_dir, num_samples=None, batch_size=8, num_beams=4, ma
             )
             preds = tokenizer.batch_decode(generated_ids, skip_special_tokens=True)
 
-            # labels have -100 in padded positions (so the loss ignores them) -
-            # we need to put the real pad token back before decoding to text
             labels = batch["labels"].clone()
             labels[labels == -100] = tokenizer.pad_token_id
             refs = tokenizer.batch_decode(labels, skip_special_tokens=True)
 
             predictions.extend(preds)
-            references.extend(refs)  # one reference string per image
+            references.extend(refs)
 
     return predictions, references
 
-
 def save_predictions_cache(cache_path, predictions, references, model_dir, num_beams, max_length):
-    """
-    Saves generated predictions + references to a JSON file, so we never
-    have to re-run the (slow) model just to recompute or fix a metric.
-    """
     cache = {
         "model_dir": model_dir,
         "num_beams": num_beams,
@@ -98,27 +69,17 @@ def save_predictions_cache(cache_path, predictions, references, model_dir, num_b
         json.dump(cache, f, indent=2)
     print(f"\nPredictions cached to: {cache_path}")
 
-
 def load_predictions_cache(cache_path):
     with open(cache_path, "r") as f:
         cache = json.load(f)
     return cache["predictions"], cache["references"]
 
-
 # -----------------------------------------------------------------
-# Step 2: compute every metric
+# Step 2: Compute Metrics (Standard BLEU & BERT-BLEU4)
 # -----------------------------------------------------------------
-
 def compute_bleu_1_to_4(predictions, references):
-    """
-    "BLEU-4" in papers usually means the CUMULATIVE BLEU score using up to
-    4-grams (not just the 4-gram precision alone). To match how the
-    VRSBench paper reports BLEU-1, BLEU-2, BLEU-3, BLEU-4 separately, we
-    call the bleu metric four times, once per n-gram order.
-    """
     bleu_metric = evaluate.load("bleu")
     formatted_refs = [[r] for r in references]
-
     scores = {}
     for n in [1, 2, 3, 4]:
         result = bleu_metric.compute(
@@ -127,156 +88,118 @@ def compute_bleu_1_to_4(predictions, references):
         scores[f"BLEU-{n}"] = result["bleu"]
     return scores
 
-
-def compute_meteor(predictions, references):
+def compute_bert_bleu_4(predictions, references):
     """
-    METEOR rewards synonym/stem matches, not just exact word matches -
-    generally considered more forgiving and human-aligned than BLEU.
+    Computes BERT-BLEU_4 measuring semantic similarity between candidate 
+    and reference captions using contextual BERT embeddings.
     """
-    import nltk
-    for resource in ["wordnet", "omw-1.4", "punkt", "punkt_tab"]:
-        try:
-            nltk.data.find(f"corpora/{resource}")
-        except LookupError:
-            print(f"Downloading NLTK resource: {resource} ...")
-            nltk.download(resource, quiet=True)
+    print("\nLoading BERT model for BERT-BLEU4 computation...")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    tokenizer = AutoTokenizer.from_pretrained("bert-base-uncased")
+    model = AutoModel.from_pretrained("bert-base-uncased").to(device)
+    model.eval()
 
-    meteor_metric = evaluate.load("meteor")
-    result = meteor_metric.compute(predictions=predictions, references=references)
-    return result["meteor"]
+    def get_embeddings(ngram_list):
+        if not ngram_list:
+            return torch.empty(0, model.config.hidden_size).to(device)
+        inputs = tokenizer(ngram_list, return_tensors="pt", padding=True, truncation=True).to(device)
+        with torch.no_grad():
+            outputs = model(**inputs)
+        attention_mask = inputs['attention_mask'].unsqueeze(-1).expand(outputs.last_hidden_state.size()).float()
+        sum_embeddings = torch.sum(outputs.last_hidden_state * attention_mask, 1)
+        sum_mask = torch.clamp(attention_mask.sum(1), min=1e-9)
+        return sum_embeddings / sum_mask
 
+    total_bert_bleu = 0.0
+    valid_samples = 0
+    alpha = 0.5  # Length penalty coefficient[cite: 5]
+    
+    for pred, ref in tqdm(zip(predictions, references), total=len(predictions), desc="Computing BERT-BLEU4"):
+        pred_tokens = pred.lower().split()
+        ref_tokens = ref.lower().split()
+        
+        Lc = len(pred_tokens)
+        Lr = len(ref_tokens)
+        
+        if Lr == 0 or Lc == 0:
+            continue
+            
+        # LP = exp(-alpha * |Lc - Lr| / Lr)[cite: 5]
+        LP = math.exp(-alpha * abs(Lc - Lr) / Lr)
+        
+        log_Pn_sum = 0
+        valid_n = True
+        
+        for n in range(1, 5):
+            Cn = [' '.join(g) for g in ngrams(pred_tokens, n)]
+            Rn = [' '.join(g) for g in ngrams(ref_tokens, n)]
+            
+            if not Rn or not Cn:
+                valid_n = False
+                break
+                
+            E_C = get_embeddings(Cn)
+            E_R = get_embeddings(Rn)
+            
+            E_C = F.normalize(E_C, p=2, dim=1)
+            E_R = F.normalize(E_R, p=2, dim=1)
+            
+            # Semantic Recall Matrix: max_{c in C_n} cos(E(c), E(r))[cite: 6]
+            sim_matrix = torch.matmul(E_R, E_C.T)
+            max_sims, _ = torch.max(sim_matrix, dim=1)
+            
+            Pn = torch.sum(max_sims).item() / len(Rn)
+            
+            if Pn <= 0:
+                valid_n = False
+                break
+                
+            log_Pn_sum += math.log(Pn)
+            
+        if valid_n:
+            # Overall BERT-BLEU4 formula[cite: 5]
+            bert_bleu4 = LP * math.exp(0.25 * log_Pn_sum)
+            total_bert_bleu += bert_bleu4
+            valid_samples += 1
 
-def compute_rouge_l(predictions, references):
-    rouge_metric = evaluate.load("rouge")
-    result = rouge_metric.compute(predictions=predictions, references=references)
-    return result["rougeL"]
+    return total_bert_bleu / valid_samples if valid_samples > 0 else 0.0
 
-
-def clean_for_cider(text):
-    """
-    FIX: our original tokenizer only lowercased the text, but didn't strip
-    punctuation. CIDEr matches n-grams very strictly, so "image," and
-    "image" were being counted as two completely different words - this
-    was silently collapsing our CIDEr score toward zero even though the
-    captions were actually reasonable. Stripping punctuation fixes this.
-    """
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s]", "", text)  # remove all punctuation
-    text = re.sub(r"\s+", " ", text).strip()  # collapse extra whitespace
-    return text
-
-
-def compute_cider(predictions, references):
-    """
-    CIDEr is the metric most specific to IMAGE captioning (it weighs words
-    by how "informative" they are using TF-IDF, instead of treating every
-    word equally like BLEU does). It comes from the pycocoevalcap package,
-    the same one used to evaluate models on the COCO captioning benchmark.
-    """
-    try:
-        from pycocoevalcap.cider.cider import Cider
-    except ImportError:
-        print("pycocoevalcap not installed - skipping CIDEr. Run: pip install pycocoevalcap")
-        return None
-
-    gts = {i: [clean_for_cider(references[i])] for i in range(len(references))}
-    res = {i: [clean_for_cider(predictions[i])] for i in range(len(predictions))}
-
-    cider_scorer = Cider()
-    score, _ = cider_scorer.compute_score(gts, res)
-    return score
-
-
-def compute_bertscore(predictions, references):
-    """
-    Unlike BLEU/ROUGE/CIDEr (which all compare exact or near-exact words),
-    BERTScore compares MEANING using contextual embeddings.
-    """
-    try:
-        from bert_score import score as bertscore_fn
-    except ImportError:
-        print("bert-score not installed - skipping BERTScore. Run: pip install bert-score")
-        return None
-
-    P, R, F1 = bertscore_fn(predictions, references, lang="en", verbose=False)
-    return F1.mean().item()
-
-
-# Map metric names (as used on the command line) to their compute functions.
-# This is what lets us run ONLY the metric(s) we ask for.
 METRIC_FUNCTIONS = {
-    "bleu": compute_bleu_1_to_4,       # returns a dict of 4 scores
-    "meteor": compute_meteor,          # returns a single float
-    "rouge": compute_rouge_l,          # returns a single float
-    "cider": compute_cider,            # returns a single float
-    "bertscore": compute_bertscore,    # returns a single float
+    "bleu": compute_bleu_1_to_4,
+    "bert_bleu4": compute_bert_bleu_4,
 }
 
-
 def compute_selected_metrics(predictions, references, selected):
-    """
-    selected: a list of metric names to compute, e.g. ["cider"] or
-    ["bleu", "meteor"]. If None, computes everything.
-    """
     if selected is None:
         selected = list(METRIC_FUNCTIONS.keys())
-
     scores = {}
     for name in selected:
-        print(f"Computing {name}...")
+        print(f"\nComputing {name}...")
         result = METRIC_FUNCTIONS[name](predictions, references)
-
         if result is None:
             continue
         elif isinstance(result, dict):
-            scores.update(result)  # bleu returns multiple sub-scores
+            scores.update(result)
         else:
-            # give single-value metrics a nice display name
-            display_name = {
-                "meteor": "METEOR", "rouge": "ROUGE-L",
-                "cider": "CIDEr", "bertscore": "BERTScore-F1",
-            }.get(name, name)
-            scores[display_name] = result
-
+            scores["BERT-BLEU-4"] = result
     return scores
-
-
-# -----------------------------------------------------------------
-# Main
-# -----------------------------------------------------------------
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model_dir", default=None,
-                         help="Required unless --from_cache is used")
-    parser.add_argument("--num_samples", type=int, default=None,
-                         help="Omit to evaluate on the full validation set")
+    parser.add_argument("--model_dir", default=None)
+    parser.add_argument("--num_samples", type=int, default=None)
     parser.add_argument("--batch_size", type=int, default=8)
     parser.add_argument("--num_beams", type=int, default=4)
     parser.add_argument("--max_length", type=int, default=180)
-    parser.add_argument("--output_json", default=None,
-                         help="Path to save final metrics as JSON")
-    parser.add_argument("--cache_path", default=None,
-                         help="Path to save/load generated predictions, "
-                              "e.g. cache/exp0_predictions.json")
-    parser.add_argument("--from_cache", action="store_true",
-                         help="Skip generation entirely - load predictions "
-                              "from --cache_path instead (fast)")
-    parser.add_argument("--metrics", nargs="+", default=None,
-                         choices=list(METRIC_FUNCTIONS.keys()),
-                         help="Which metric(s) to compute, e.g. --metrics cider. "
-                              "Omit to compute all metrics.")
+    parser.add_argument("--output_json", default=None)
+    parser.add_argument("--cache_path", default=None)
+    parser.add_argument("--from_cache", action="store_true")
+    parser.add_argument("--metrics", nargs="+", default=None, choices=list(METRIC_FUNCTIONS.keys()))
     args = parser.parse_args()
 
-    # --- Get predictions, either by generating (slow) or loading (fast) ---
     if args.from_cache:
-        if not args.cache_path or not os.path.exists(args.cache_path):
-            raise ValueError("--from_cache requires a valid --cache_path pointing to an existing file")
-        print(f"Loading cached predictions from: {args.cache_path}")
         preds, refs = load_predictions_cache(args.cache_path)
     else:
-        if not args.model_dir:
-            raise ValueError("--model_dir is required unless --from_cache is used")
         preds, refs = generate_captions(
             args.model_dir, args.num_samples, args.batch_size,
             args.num_beams, args.max_length,
@@ -288,27 +211,17 @@ if __name__ == "__main__":
                 args.model_dir, args.num_beams, args.max_length,
             )
 
-    # --- Compute whichever metrics were asked for ---
     metrics = compute_selected_metrics(preds, refs, args.metrics)
 
     print("\n--- Final Metrics ---")
-    print(f"Evaluated on {len(preds)} samples, num_beams={args.num_beams}")
     for name, value in metrics.items():
         print(f"{name:15s}: {value:.4f}")
-
-    print("\n--- Sample Predictions ---")
-    for i in range(min(5, len(preds))):
-        print(f"\nPred: {preds[i]}")
-        print(f"Ref:  {refs[i]}")
 
     if args.output_json:
         output = {
             "model_dir": args.model_dir,
             "num_samples": len(preds),
-            "num_beams": args.num_beams,
-            "max_length": args.max_length,
             "metrics": metrics,
         }
         with open(args.output_json, "w") as f:
             json.dump(output, f, indent=2)
-        print(f"\nMetrics saved to: {args.output_json}")
