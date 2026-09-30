@@ -1,0 +1,184 @@
+{
+  "caption_stats": {
+    "total_captions": 20264,
+    "word_count": {
+      "mean": 53.00661271219897,
+      "median": 52.0,
+      "std": 18.047803448942215,
+      "min": 7,
+      "max": 146
+    },
+    "char_count": {
+      "mean": 327.56040268456377,
+      "median": 319.0
+    },
+    "vocabulary_size": 5486,
+    "total_word_instances": 1074126,
+    "top_20_words": [
+      [
+        "googleearth",
+        13751
+      ],
+      [
+        "small",
+        11646
+      ],
+      [
+        "vehicles",
+        10326
+      ],
+      [
+        "there",
+        9906
+      ],
+      [
+        "high-resolution",
+        9162
+      ],
+      [
+        "one",
+        7703
+      ],
+      [
+        "large",
+        7378
+      ],
+      [
+        "sourced",
+        6511
+      ],
+      [
+        "positioned",
+        6465
+      ],
+      [
+        "two",
+        6418
+      ],
+      [
+        "features",
+        6140
+      ],
+      [
+        "aerial",
+        5808
+      ],
+      [
+        "vehicle",
+        5651
+      ],
+      [
+        "bottom",
+        5449
+      ],
+      [
+        "right",
+        5312
+      ],
+      [
+        "side",
+        5172
+      ],
+      [
+        "towards",
+        5087
+      ],
+      [
+        "water",
+        4949
+      ],
+      [
+        "left",
+        4490
+      ],
+      [
+        "buildings",
+        4485
+      ]
+    ],
+    "top_10_opening_phrases": [
+      [
+        "the high-resolution image",
+        4096
+      ],
+      [
+        "the image, sourced",
+        2476
+      ],
+      [
+        "this high-resolution image",
+        1803
+      ],
+      [
+        "the aerial image",
+        1335
+      ],
+      [
+        "the image from",
+        1000
+      ],
+      [
+        "the image sourced",
+        690
+      ],
+      [
+        "this aerial image",
+        674
+      ],
+      [
+        "the grayscale image",
+        652
+      ],
+      [
+        "aerial view of",
+        446
+      ],
+      [
+        "an aerial view",
+        337
+      ]
+    ]
+  },
+  "sources": [
+    [
+      "GoogleEarth",
+      12955
+    ],
+    [
+      "GF",
+      1672
+    ],
+    [
+      "Google",
+      1338
+    ],
+    [
+      "JL",
+      666
+    ],
+    [
+      "the",
+      407
+    ],
+    [
+      "a",
+      334
+    ],
+    [
+      "trees",
+      70
+    ],
+    [
+      "greenery",
+      53
+    ],
+    [
+      "source",
+      46
+    ],
+    [
+      "buildings",
+      40
+    ]
+  ]
+}
