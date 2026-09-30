@@ -3,6 +3,7 @@ torchvision
 transformers
 datasets
 accelerate
+peft
 pillow
 matplotlib
 numpy
@@ -11,11 +12,7 @@ pandas
 sentencepiece
 tokenizers
 huggingface_hub
-pycocoevalcap
-pycocotools 
 tensorboard
 wandb
 evaluate
-pycocoevalcap
-bert-score
 nltk
